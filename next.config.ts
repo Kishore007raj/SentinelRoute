@@ -16,7 +16,7 @@ const nextConfig: NextConfig = {
 
   // ── Security & performance headers ────────────────────────────────────────
   async headers() {
-    const rules: import("next").Header[] = [
+    const rules = [
       {
         // Apply to every route
         source: "/(.*)",
