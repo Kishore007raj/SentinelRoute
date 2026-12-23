@@ -211,11 +211,11 @@ async function ensureAnalyticsReportsIndexes(db: Db): Promise<void> {
 async function ensureAnalyticsShipmentsIndexes(db: Db): Promise<void> {
   const col = db.collection("shipments");
   await Promise.all([
-    // KPI Engine: company + status group-by with date range on createdAt
-    col.createIndex(
-      { companyId: 1, status: 1, createdAt: -1 },
-      { name: "shipments_analytics_company_status_created", background: true }
-    ),
+    // KPI Engine: company + status group-by with date range on createdAt.
+    // NOTE: The identical { companyId, status, createdAt } compound index is
+    // already created in ensureShipmentsOptimizedIndexes() under the name
+    // "shipments_companyId_status_createdAt". We deliberately skip recreating
+    // it here to avoid MongoServerError code 85 (IndexOptionsConflict).
     // Trend Engine: shipment_volume aggregation by createdAt bucket
     col.createIndex(
       { companyId: 1, createdAt: 1 },
@@ -591,15 +591,19 @@ async function ensureShipmentExecutionsIndexes(db: Db): Promise<void> {
 async function ensureShipmentsOptimizedIndexes(db: Db): Promise<void> {
   const col = db.collection("shipments");
   await Promise.all([
+    // NOTE: The name here intentionally matches the index that already exists in
+    // MongoDB (created by an earlier deployment via ensureAnalyticsShipmentsIndexes).
+    // Using the same name makes createIndex() a no-op. If we used a different name
+    // for the same key spec MongoDB would throw IndexOptionsConflict (code 85).
     col.createIndex(
       { companyId: 1, status: 1, createdAt: -1 },
-      { name: "shipments_companyId_status_createdAt", background: true }
+      { name: "shipments_analytics_company_status_created", background: true }
     ),
-    // Detailed shipment lookup - optimize single shipment fetches by id alone
-    // Since 'id' is the natural key, use it uniquely for fastest single-document lookups
+    // Single-field lookup by natural key. The index already exists in Atlas
+    // without unique/sparse — match those options exactly so createIndex() is a no-op.
     col.createIndex(
       { id: 1 },
-      { name: "shipments_id", unique: true, background: true, sparse: true }
+      { name: "shipments_id", background: true }
     ),
   ]);
 }

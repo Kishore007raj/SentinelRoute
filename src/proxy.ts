@@ -30,11 +30,15 @@ const SESSION_COOKIE = "sr_session";
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // Allow all API routes and Next.js internals through
+  // Allow all API routes, Next.js internals, and static public files through
   if (
     pathname.startsWith("/api/") ||
     pathname.startsWith("/_next/") ||
-    pathname.startsWith("/favicon")
+    pathname.startsWith("/favicon") ||
+    pathname === "/manifest.json" ||
+    pathname === "/sw.js" ||
+    pathname === "/firebase-messaging-sw.js" ||
+    pathname.match(/\.(ico|png|svg|webmanifest|txt|xml|json)$/)
   ) {
     return NextResponse.next();
   }

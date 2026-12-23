@@ -24,6 +24,11 @@ async function saveResumeToken(collectionName: string, token: unknown): Promise<
   );
 }
 
+async function clearResumeToken(collectionName: string): Promise<void> {
+  const db = await getDb();
+  await db.collection("_change_stream_tokens").deleteOne({ name: collectionName });
+}
+
 // ─── Per-collection watcher ───────────────────────────────────────────────────
 
 async function watchCollection(
@@ -41,6 +46,10 @@ async function watchCollection(
   let currentStream: ChangeStream | null = null;
 
   async function connect(): Promise<void> {
+    // Per-stream flag: set to true by the error handler so the subsequent
+    // "close" event (fired by stream.close()) does not trigger a second reconnect.
+    let handledByError = false;
+
     try {
       const db = await getDb();
       const resumeToken = await getResumeToken(collectionName);
@@ -80,18 +89,29 @@ async function watchCollection(
           collection: collectionName,
           error: err.message,
         });
-        // Null out currentStream BEFORE calling stream.close() so the "close"
-        // handler that fires as a result of close() sees currentStream !== stream
-        // and does NOT schedule a second reconnect timer.
+        // If the resume point is no longer in the oplog (e.g. server restarted
+        // after a long pause, or the token is too old), clear the stale token so
+        // the next connect() starts fresh from "now".
+        if (err.message.includes("resume point may no longer be in the oplog")) {
+          clearResumeToken(collectionName).catch(() => {});
+          // Reset backoff so the fresh-start reconnect is fast.
+          retryCount = 0;
+        }
+        // Guard: if another error already claimed this stream, skip.
+        if (handledByError) return;
+        handledByError = true;
         currentStream = null;
         stream.close().catch(() => {});
         reconnect();
       });
 
       stream.on("close", () => {
-        // Only reconnect if this event belongs to the stream we are currently
-        // tracking. Stale "close" events from previously replaced streams are
-        // ignored, preventing exponential listener/timer multiplication.
+        // If the error handler already closed this stream and scheduled a
+        // reconnect, the stream.close() call it made fires this event too.
+        // Skip it — one reconnect is enough.
+        if (handledByError) return;
+        // Normal close (e.g. MongoDB rolling restart): reconnect only if this
+        // is still the active stream and no error handler has already acted.
         if (currentStream !== stream) return;
         currentStream = null;
         logger.warn(`change_streams.closed`, { collection: collectionName });

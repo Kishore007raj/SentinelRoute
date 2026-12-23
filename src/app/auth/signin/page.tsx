@@ -9,6 +9,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
+  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   GoogleAuthProvider,
@@ -166,7 +167,12 @@ export default function SignInPage() {
 function SignInForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") ?? "/dashboard";
+  const rawRedirect = searchParams.get("redirect") ?? "/dashboard";
+  // Ignore redirect params that point at static/non-app paths (e.g. /manifest.json)
+  // to prevent sign-in loops when the browser's PWA logic triggers an unauthenticated request.
+  const redirectTo = rawRedirect.startsWith("/") && !rawRedirect.match(/\.(json|ico|png|svg|webmanifest|txt|xml)$/)
+    ? rawRedirect
+    : "/dashboard";
 
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -175,42 +181,33 @@ function SignInForm() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState({ email: "", password: "" });
 
-  // Handle redirect result from Google OAuth
+  // Handle redirect result — only fires if the browser blocked the popup and
+  // we fell back to signInWithRedirect. On normal popup sign-in this is a no-op.
   useEffect(() => {
     const handleRedirectResult = async () => {
       try {
         const result = await getRedirectResult(auth);
-        if (result) {
-          const token = await result.user.getIdToken();
-          setSessionCookie(token);
-
-          // Get role-based redirect URL
-          try {
-            const redirectRes = await fetch(`/api/auth/redirect?fallback=${encodeURIComponent(redirectTo)}`, {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            const data = await redirectRes.json();
-            if (data.redirect) {
-              router.push(data.redirect);
-            } else {
-              router.push(redirectTo);
-            }
-          } catch {
-            // If redirect check fails, fall back to default
-            router.push(redirectTo);
-          }
+        if (!result) return;
+        const token = await result.user.getIdToken();
+        setSessionCookie(token);
+        try {
+          const redirectRes = await fetch(`/api/auth/redirect?fallback=${encodeURIComponent(redirectTo)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = await redirectRes.json();
+          router.push(data.redirect ?? redirectTo);
+        } catch {
+          router.push(redirectTo);
         }
       } catch (err: unknown) {
         const code = (err as { code?: string }).code ?? "";
         if (code === "auth/account-exists-with-different-credential") {
           setErrors({ form: "An account already exists with this email. Sign in with email and password instead." });
         } else if (code && code !== "auth/cancelled-popup-request") {
-          setErrors({ form: `Google sign-in failed. ${code || "Check browser console."}` });
+          setErrors({ form: `Google sign-in failed. ${code}` });
         }
-        setGoogleLoading(false);
       }
     };
-
     handleRedirectResult();
   }, [router, redirectTo]);
 
@@ -298,17 +295,51 @@ function SignInForm() {
     if (googleLoading || loading) return;
     setGoogleLoading(true);
     setErrors({});
+
+    const provider = new GoogleAuthProvider();
+
+    const proceed = async (user: import("firebase/auth").User) => {
+      const token = await user.getIdToken();
+      setSessionCookie(token);
+      try {
+        const redirectRes = await fetch(`/api/auth/redirect?fallback=${encodeURIComponent(redirectTo)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await redirectRes.json();
+        router.push(data.redirect ?? redirectTo);
+      } catch {
+        router.push(redirectTo);
+      }
+    };
+
     try {
-      const provider = new GoogleAuthProvider();
-      await signInWithRedirect(auth, provider);
-      // Note: After redirect, the page will reload and getRedirectResult will handle auth
+      // Popup is the preferred flow — it doesn't break the middleware cookie check
+      // because the page never navigates away.
+      const result = await signInWithPopup(auth, provider);
+      await proceed(result.user);
     } catch (err: unknown) {
-      setGoogleLoading(false);
       const code = (err as { code?: string }).code ?? "";
-      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
+
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        setGoogleLoading(false);
+        return;
+      }
+
       if (code === "auth/popup-blocked") {
-        setErrors({ form: "Pop-up was blocked. Allow pop-ups for this site and try again." });
-      } else if (code === "auth/account-exists-with-different-credential") {
+        // Popup was blocked — fall back to full-page redirect.
+        // The useEffect above will finish authentication on the return page load.
+        try {
+          await signInWithRedirect(auth, provider);
+          return; // Page navigates away; nothing more to do.
+        } catch {
+          setGoogleLoading(false);
+          setErrors({ form: "Could not open Google sign-in. Please allow pop-ups or try again." });
+          return;
+        }
+      }
+
+      setGoogleLoading(false);
+      if (code === "auth/account-exists-with-different-credential") {
         setErrors({ form: "An account already exists with this email. Sign in with email and password instead." });
       } else {
         setErrors({ form: `Google sign-in failed. ${code || "Check browser console."}` });
