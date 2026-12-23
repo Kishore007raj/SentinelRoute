@@ -48,7 +48,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Company checks
+    // Company checks — "error" means fetch failed transiently, don't redirect
+    if (companyStatus === "error") return;
     if (companyStatus === "none")      { router.replace("/company/register"); return; }
     if (companyStatus === "pending")   { router.replace("/company/pending");  return; }
     if (companyStatus === "rejected")  { router.replace("/company/rejected"); return; }
@@ -66,6 +67,23 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             className="w-8 h-8 border-2 border-border border-t-primary rounded-full"
           />
           <p className="text-sm text-muted-foreground">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Fetch error — transient failure, offer retry ─────────────────────────
+  if (companyStatus === "error") {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4 text-center px-4">
+          <p className="text-sm text-muted-foreground">Could not load workspace data.</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="text-sm text-primary underline underline-offset-2 hover:opacity-80"
+          >
+            Retry
+          </button>
         </div>
       </div>
     );

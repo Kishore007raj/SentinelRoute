@@ -26,7 +26,7 @@ import { useUser } from "./auth-context";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type CompanyLoadStatus = "loading" | "none" | "pending" | "approved" | "rejected" | "suspended";
+export type CompanyLoadStatus = "loading" | "none" | "pending" | "approved" | "rejected" | "suspended" | "error";
 
 interface CompanyContextValue {
   company:        Company | null;
@@ -98,13 +98,11 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      // 503 = firebase admin not configured (dev mode) - don't block the app
-      if (msg.includes("503")) {
-        setStatus("none");
-      } else {
-        console.error("[company-context] fetch error:", err);
-        setStatus("none");
-      }
+      console.error("[company-context] fetch error:", msg);
+      // Use "error" status — do NOT fall through to "none" which would
+      // incorrectly redirect an authenticated user to /company/register.
+      // The layout will show a retry UI instead of an accidental redirect.
+      setStatus("error");
     }
   }, [user]);
 

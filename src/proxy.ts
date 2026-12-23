@@ -23,6 +23,9 @@ const PUBLIC_PATHS = [
   "/auth/signin",
   "/auth/signup",
   "/demo",
+  "/company/register",
+  "/company/pending",
+  "/company/rejected",
 ];
 
 const SESSION_COOKIE = "sr_session";
