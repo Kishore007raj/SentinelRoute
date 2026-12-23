@@ -9,7 +9,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
-  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
 } from "firebase/auth";
 import { auth } from "@/lib/firebase";
@@ -174,6 +175,45 @@ function SignInForm() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState({ email: "", password: "" });
 
+  // Handle redirect result from Google OAuth
+  useEffect(() => {
+    const handleRedirectResult = async () => {
+      try {
+        const result = await getRedirectResult(auth);
+        if (result) {
+          const token = await result.user.getIdToken();
+          setSessionCookie(token);
+
+          // Get role-based redirect URL
+          try {
+            const redirectRes = await fetch(`/api/auth/redirect?fallback=${encodeURIComponent(redirectTo)}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            const data = await redirectRes.json();
+            if (data.redirect) {
+              router.push(data.redirect);
+            } else {
+              router.push(redirectTo);
+            }
+          } catch {
+            // If redirect check fails, fall back to default
+            router.push(redirectTo);
+          }
+        }
+      } catch (err: unknown) {
+        const code = (err as { code?: string }).code ?? "";
+        if (code === "auth/account-exists-with-different-credential") {
+          setErrors({ form: "An account already exists with this email. Sign in with email and password instead." });
+        } else if (code && code !== "auth/cancelled-popup-request") {
+          setErrors({ form: `Google sign-in failed. ${code || "Check browser console."}` });
+        }
+        setGoogleLoading(false);
+      }
+    };
+
+    handleRedirectResult();
+  }, [router, redirectTo]);
+
   const handleForgotPassword = async () => {
     if (!form.email || !/\S+@\S+\.\S+/.test(form.email)) {
       setErrors({ email: "Enter your email address first" });
@@ -260,25 +300,8 @@ function SignInForm() {
     setErrors({});
     try {
       const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth, provider);
-      const token = await auth.currentUser!.getIdToken();
-      setSessionCookie(token);
-
-      // Get role-based redirect URL
-      try {
-        const redirectRes = await fetch(`/api/auth/redirect?fallback=${encodeURIComponent(redirectTo)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await redirectRes.json();
-        if (data.redirect) {
-          router.push(data.redirect);
-        } else {
-          router.push(redirectTo);
-        }
-      } catch {
-        // If redirect check fails, fall back to default
-        router.push(redirectTo);
-      }
+      await signInWithRedirect(auth, provider);
+      // Note: After redirect, the page will reload and getRedirectResult will handle auth
     } catch (err: unknown) {
       setGoogleLoading(false);
       const code = (err as { code?: string }).code ?? "";
